@@ -169,6 +169,27 @@ def tv_floats(market):
     return {}
 
 
+def drop_partial(frames, market):
+    """إذا كان السوق مفتوحاً الآن نحذف شمعة اليوم غير المكتملة (التشغيل المجدول قد يتأخر ساعات)."""
+    now = datetime.now(timezone.utc)
+    if market == "sa":
+        loc = now + timedelta(hours=3)
+        is_open = loc.weekday() in (6, 0, 1, 2, 3) and (10, 0) <= (loc.hour, loc.minute) < (15, 20)
+    else:
+        loc = now - timedelta(hours=5)   # يغطي التوقيت الصيفي والشتوي لنيويورك
+        is_open = loc.weekday() < 5 and (8, 30) <= (loc.hour, loc.minute) < (16, 15)
+    if not is_open:
+        return 0
+    k = 0
+    for t in list(frames):
+        d = frames[t]
+        if len(d) and d.index[-1].date() == loc.date():
+            frames[t] = d.iloc[:-1]
+            k += 1
+    print(f"السوق مفتوح الآن: حُذفت شمعة اليوم غير المكتملة من {k} سهم")
+    return k
+
+
 # ---------- التحليل ----------
 def pivots(arr, is_low):
     idx = []
@@ -498,6 +519,7 @@ def run(market):
     print(f"عدد الرموز: {len(tickers)}")
 
     data = download(tickers + [bench_sym])
+    drop_partial(data, market)
     bench = data.pop(bench_sym, None)
     bench = bench["Close"] if bench is not None else None
     if bench is None or len(bench) <= RS_LEN:
