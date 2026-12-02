@@ -2,8 +2,12 @@ name: scan
 
 on:
   schedule:
+    # أكثر من موعد لكل سوق لأن GitHub يؤخر المواعيد أحياناً ساعات؛ الماسح يتجاهل شمعة اليوم إن كان السوق مفتوحاً
     - cron: "45 12 * * 0-4"   # السوق السعودي: بعد الإغلاق (3:45 عصراً بتوقيت الرياض)
+    - cron: "20 15 * * 0-4"   # السوق السعودي: احتياطي (6:20 مساءً)
     - cron: "30 21 * * 1-5"   # السوق الأمريكي: بعد الإغلاق (12:30 ليلاً بتوقيت الرياض)
+    - cron: "40 23 * * 1-5"   # السوق الأمريكي: احتياطي (2:40 فجراً)
+    - cron: "50 3 * * 2-6"    # السوق الأمريكي: احتياطي (6:50 صباحاً)
   workflow_dispatch:
     inputs:
       market:
@@ -32,7 +36,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "m=${{ github.event.inputs.market }}" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.schedule }}" = "45 12 * * 0-4" ]; then
+          elif [[ "${{ github.event.schedule }}" == *"0-4" ]]; then
             echo "m=sa" >> "$GITHUB_OUTPUT"
           else
             echo "m=us" >> "$GITHUB_OUTPUT"
