@@ -145,10 +145,11 @@ def get_float(t):
 
 
 def tv_floats(market):
-    """الأسهم الحرة من TradingView نفسه (نفس رقم المؤشر على الشارت) بطلب واحد لكل السوق."""
+    """الأسهم الحرة ودولة الشركة من TradingView نفسه (نفس رقم المؤشر على الشارت) بطلب واحد لكل السوق.
+    يرجع (الأسهم الحرة, الدولة)."""
     url = "https://scanner.tradingview.com/" + ("ksa" if market == "sa" else "america") + "/scan"
     ex = ["TADAWUL"] if market == "sa" else ["NASDAQ", "NYSE", "AMEX"]
-    body = {"columns": ["name", "float_shares_outstanding"], "range": [0, 20000],
+    body = {"columns": ["name", "float_shares_outstanding", "country"], "range": [0, 20000],
             "filter": [{"left": "exchange", "operation": "in_range", "right": ex}]}
     for attempt in range(3):
         try:
@@ -156,17 +157,20 @@ def tv_floats(market):
                                          headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=60) as r:
                 data = json.loads(r.read().decode())["data"]
-            out = {}
+            out, ctry = {}, {}
             for row in data:
                 name, fl = row["d"][0], row["d"][1]
+                key = f"{name}.SR" if market == "sa" else name.replace(".", "-")
                 if fl:
-                    out[f"{name}.SR" if market == "sa" else name.replace(".", "-")] = float(fl)
-            print("الأسهم الحرة من TradingView:", len(out))
-            return out
+                    out[key] = float(fl)
+                if len(row["d"]) > 2 and row["d"][2]:
+                    ctry[key] = row["d"][2]
+            print("الأسهم الحرة من TradingView:", len(out), "· الدول:", len(ctry))
+            return out, ctry
         except Exception as e:  # noqa
             print("تعذر جلب الأسهم الحرة من TradingView:", e)
             time.sleep(5 * (attempt + 1))
-    return {}
+    return {}, {}
 
 
 def drop_partial(frames, market):
@@ -487,10 +491,6 @@ def analyze(t, d, bench, float_shares=None, float_src=None):
         "turnToday": None if turn_today is None else round(float(turn_today)),
         "turnPrior": None if turn_prior is None else round(float(turn_prior), 1),
         "burstDays": burst_days, "lowBurst": low_burst,
-        "plan": {"trig": round(trig_px, 2), "trigNm": trig_nm, "stop4": round(stop4, 2), "stop8": round(stop8, 2),
-                 "t1": None if t1 is None else round(float(t1), 2), "t1Nm": t1_nm,
-                 "t2": None if t2 is None else round(float(t2), 2), "rr": None if rr is None else round(rr, 1)},
-        "ladder": {k: round(val, 2) for k, val in ladder.items()},
         "underMajor": under_major, "emaStack": ema_stack, "macdPos": macd_pos,
         "stages": [ok for _, ok in stages], "miss": [nm for nm, ok in stages if not ok],
         "boWin": bo_win, "boN": bo_n,
@@ -542,7 +542,7 @@ def run(market):
 
     # الأسهم الحرة: من TradingView لكل الأسهم (مطابقة للمؤشر)، وياهو احتياطاً فقط إذا تعذر TradingView
     rows.sort(key=lambda x: (x[2]["score"], x[2]["soon"]), reverse=True)
-    tvf = tv_floats(market)
+    tvf, tvc = tv_floats(market)
     for i, (t, d, r) in enumerate(rows):
         if tvf:
             fs, src = tvf.get(t), "tv"
@@ -559,6 +559,7 @@ def run(market):
     results = [r for _, _, r in rows]
     for r in results:
         r["watch"] = r["t"] in watch
+        r["country"] = tvc.get(r["t"]) or ("Saudi Arabia" if market == "sa" else None)
         if names.get(r["t"]):
             r["name"] = names[r["t"]]
     results.sort(key=lambda r: (r["score"], r["soon"], r["watch"]), reverse=True)
@@ -584,6 +585,7 @@ def run(market):
         if names.get(t):
             r["name"] = names[t]
         r["watch"] = False
+        r["country"] = tvc.get(t) or ("Saudi Arabia" if market == "sa" else None)
         cyc_ok = (r["ftBars"] is not None and 1 <= r["ftBars"] <= 5) or (r["ftSince"] is not None and r["ftSince"] <= 1)
         r["burstCyc"] = bool(r["lowBurst"] and cyc_ok)
         low.append(r)
