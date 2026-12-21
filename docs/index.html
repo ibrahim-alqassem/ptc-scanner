@@ -110,6 +110,7 @@ dt{color:var(--muted)}dd{margin:0;font-variant-numeric:tabular-nums}
       <option value="chgA">التغير تصاعدي</option>
       <option value="chgD">التغير تنازلي</option>
       <option value="cycA">تاريخ دورة الأسهم (الأقرب)</option>
+      <option value="up80">هدف السيولة ↑ 80% وأكثر</option>
     </select>
     <input id="q" placeholder="بحث برمز أو اسم" aria-label="بحث">
   </div>
@@ -185,7 +186,7 @@ function card(r){
   const rhCls = rhP == null ? "" : (rhP >= r.rhChance*1.5 ? "up" : rhP < r.rhChance ? "dn" : "");
   return `<article class="card ${r.watch?"w":""}">
     <div class="top">
-      <a class="tk" href="${tvLink(r.t)}" target="_blank" rel="noopener">${r.name || r.t.replace(".SR","")}${r.name ? `<span class="code">${r.t.replace(".SR","")}</span>` : ""}${r.country && r.country !== "United States" && r.country !== "Saudi Arabia" ? `<span class="flag">${ctryName(r.country)}</span>` : ""}</a>
+      <a class="tk" href="${tvLink(r.t)}" target="_blank" rel="noopener">${r.name || r.t.replace(".SR","")}${r.name ? `<span class="code">${r.t.replace(".SR","")}</span>` : ""}${r.country ? `<span class="flag">${ctryName(r.country)}</span>` : ""}</a>
       <span class="px">${fmt(r.price)} <span class="${r.chg>=0?"up":"dn"}">${r.chg>=0?"+":""}${fmt(r.chg)}%</span></span>
     </div>
     <div class="score">${dots}<b>${r.score}/6</b></div>
@@ -252,6 +253,8 @@ async function render(){
     chgA: (a,b) => a.chg - b.chg, chgD: (a,b) => b.chg - a.chg,
     cycA: (a,b) => (a.ftBars ?? big) - (b.ftBars ?? big)
   };
+  const upP = r => r.up != null && r.price > 0 ? r.up / r.price - 1 : -1;
+  if (sk === "up80") rows = rows.filter(r => upP(r) >= 0.8).sort((a,b) => upP(b) - upP(a));
   if (sorters[sk]) rows = rows.slice().sort(sorters[sk]);
   $("#meta").textContent = `آخر تحديث: ${data.updated} · تم تحليل ${data.scanned} سهماً · المعروض ${rows.length}`;
   grid.innerHTML = rows.length ? rows.map(card).join("") : `<div class="empty">لا توجد أسهم بهذه الشروط</div>`;
