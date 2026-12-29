@@ -44,6 +44,7 @@ main{padding:12px 16px 40px;max-width:1100px;margin:0 auto}
 .code{color:var(--muted);font-size:12px;font-weight:400;margin-inline-start:6px}
 .px{font-variant-numeric:tabular-nums}
 .up{color:var(--pos)}.dn{color:var(--neg)}
+.fl1{color:#22c55e;font-weight:700}.fl2{color:#d4a20a;font-weight:700}.fl3{color:#f97316;font-weight:700}.fl4{color:#ef4444;font-weight:700}.fl5{font-weight:600}
 .score{display:flex;gap:3px;align-items:center;margin:8px 0 6px}
 .dot{width:16px;height:6px;border-radius:3px;background:var(--line)}
 .dot.f{background:var(--accent)}
@@ -111,6 +112,8 @@ dt{color:var(--muted)}dd{margin:0;font-variant-numeric:tabular-nums}
       <option value="chgD">التغير تنازلي</option>
       <option value="cycA">تاريخ دورة الأسهم (الأقرب)</option>
       <option value="up80">هدف السيولة ↑ 80% وأكثر</option>
+      <option value="flA">الأقل أسهماً حرة</option>
+      <option value="fl20">أسهم حرة 20 مليون وأقل</option>
     </select>
     <input id="q" placeholder="بحث برمز أو اسم" aria-label="بحث">
   </div>
@@ -160,8 +163,14 @@ function ftTxt(r){
   if (r.ftPct == null) return "الأسهم الحرة غير متوفرة";
   let t = r.ftBars != null ? (r.ftDate || "") + " · بعد ~" + r.ftBars + " يوم تداول (" + r.ftPct + "%)" : "أبعد من سنة (" + r.ftPct + "%)";
   if (r.ftSince != null && r.ftSince <= 5) t += " · ✔ عبر " + Math.floor(r.ftPct/100)*100 + "% " + (r.ftSince === 0 ? "اليوم" : "قبل " + r.ftSince + " شمعة");
-  if (r.ftFloat != null) t += r.ftSrc === "out" ? " · ⚠ تقريبي (القائمة " + r.ftFloat + "M)" : " · الحرة " + r.ftFloat + "M";
   return t;
+}
+// الأسهم الحرة: أقل من مليون أخضر · أقل من 5 ذهبي · أقل من 10 برتقالي · أقل من 20 أحمر
+function flTxt(r){
+  if (r.ftFloat == null) return `<span style="color:var(--muted)">غير متوفرة</span>`;
+  const f = r.ftFloat, cls = f < 1 ? "fl1" : f < 5 ? "fl2" : f < 10 ? "fl3" : f < 20 ? "fl4" : "fl5";
+  const n = f < 0.001 ? "أقل من ألف" : f < 1 ? Math.round(f * 1000) + " ألف" : f.toLocaleString("en-US", {maximumFractionDigits: 1}) + " مليون";
+  return `<span class="${cls}">${n}</span>` + (r.ftSrc === "out" ? ` <span style="color:var(--muted)">· ⚠ تقريبي (الأسهم القائمة)</span>` : "");
 }
 
 const STG = ["قاعدة","انكماش","دورة قريبة","اختراق بحجم","تأكيد"];
@@ -196,6 +205,7 @@ function card(r){
     <dl>
       <dt>القاع القادم</dt><dd>${r.loWin ?? "—"}${r.rhythm ? " · إيقاع ~" + r.rhythm + " شمعة" : ""}</dd>
       <dt>دورة الأسهم</dt><dd>${ftTxt(r)}</dd>
+      <dt>الأسهم الحرة</dt><dd>${flTxt(r)}</dd>
       ${r.turnToday != null ? `<dt>تداول الحرة</dt><dd>اليوم ${r.turnToday}% · المعتاد قبله ${r.turnPrior}%${r.burstDays ? " · الانفجار منذ " + r.burstDays + " يوم" : ""}</dd>` : ""}
       <dt>دعم</dt><dd>${r.sup != null ? fmt(r.sup) + " · " + r.supNm : "—"}</dd>
       <dt>هدف السيولة ↑</dt><dd class="up">${r.up != null ? fmt(r.up) + "  " + pct(r.up, r.price) + (r.upWeak?" (أضعف)":"") : "لا عقدة فوق السعر"}</dd>
@@ -255,6 +265,8 @@ async function render(){
   };
   const upP = r => r.up != null && r.price > 0 ? r.up / r.price - 1 : -1;
   if (sk === "up80") rows = rows.filter(r => upP(r) >= 0.8).sort((a,b) => upP(b) - upP(a));
+  if (sk === "flA") rows = rows.filter(r => r.ftFloat != null).sort((a,b) => a.ftFloat - b.ftFloat);
+  if (sk === "fl20") rows = rows.filter(r => r.ftFloat != null && r.ftFloat <= 20).sort((a,b) => a.ftFloat - b.ftFloat);
   if (sorters[sk]) rows = rows.slice().sort(sorters[sk]);
   $("#meta").textContent = `آخر تحديث: ${data.updated} · تم تحليل ${data.scanned} سهماً · المعروض ${rows.length}`;
   grid.innerHTML = rows.length ? rows.map(card).join("") : `<div class="empty">لا توجد أسهم بهذه الشروط</div>`;
