@@ -480,7 +480,7 @@ def analyze(t, d, bench, float_shares=None, float_src=None):
         "ftBars": ft_bars, "ftPct": None if ft_pct is None else round(ft_pct),
         "ftDate": None if ft_bars is None else date_at(ft_bars),
         "ftSince": ft_since,
-        "ftFloat": None if not float_shares else round(float_shares / 1e6, 1),
+        "ftFloat": None if not float_shares else round(float_shares / 1e6, 3),
         "ftSrc": float_src,
         "sup": None if sup is None else round(float(sup), 2), "supNm": " + ".join(sup_nm),
         "up": None if tgt_up is None else round(float(tgt_up), 2), "upWeak": upw,
