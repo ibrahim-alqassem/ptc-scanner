@@ -86,6 +86,8 @@ dt{color:var(--muted)}dd{margin:0;font-variant-numeric:tabular-nums}
     </select>
     <select id="view" aria-label="العرض">
       <option value="all">الكل</option>
+      <option value="conf">⏱ توافق قاع: اليوم أو آخر 3 أيام</option>
+      <option value="ready">⏳ زمن + سعر: ينتظر الحجم</option>
       <option value="start">عند بداية عدّ الحجم</option>
       <option value="pre">🎯 قبل الانطلاق (دورة قريبة + لم ينطلق + مسافة للهدف)</option>
       <option value="startcyc">بداية العد + دورة قريبة</option>
@@ -127,6 +129,8 @@ dt{color:var(--muted)}dd{margin:0;font-variant-numeric:tabular-nums}
     <b>الشروط الستة:</b> قرب قاع السنة (بداية عدّ الحجم) · نافذة إيقاع القيعان · نافذة فيبو الزمني · دورة الأسهم الحرة خلال 3 أيام · السعر عند دعم (فيبو، EMA، قاع سابق، سيولة) · انفجار حجم 1.5x بشمعة خضراء.<br>
     <b>اختبار الاختراق:</b> يحسب على تاريخ السهم: كم مرة لمس +4% قبل −4% خلال 10 أيام بعد إغلاق فوق أعلى 5 أيام بحجم ≥1.2x و MACD إيجابي. خطة التفعيل والوقف والهدف تجدها في لوحة المؤشر BH12 على الشارت.<br>
     <b>🧨 قبل الانفجار:</b> أسهم حرة حقيقية أقل من 20 مليون، ودورة الأسهم ضمن النطاق المختار، والسهم ما زال هادئاً: يتداول عادةً ≤20% من أسهمه الحرة يومياً، لم ينفجر بعد، تغيّره اليوم أقل من 10%، وحجمه أقل من ضعف متوسطه، وتداول اليوم أقل من نصف أسهمه الحرة. يجمع القائمتين (الرئيسية وأقل من 5$) ومرتب من الأقرب دورةً. قائمة مراقبة لما قد ينفجر، وليست إشارة.<br>
+    <b>⏱ توافق قاع:</b> نفس علامة المؤشر BH12: نافذة قاع زمنية (إيقاع أو فيبو زمني) + السعر عند دعم + حجم ≥1.5x بشمعة خضراء، اليوم أو في آخر 3 أيام (كل يوم محسوب ببيانات ذلك اليوم فقط). <b>⏳ ينتظر الحجم:</b> الزمن والسعر متحققان اليوم بلا انفجار حجم بعد.<br>
+    <b>قوائم المراقبة التلقائية:</b> من ملف watch_rules.txt (دولة في كل سطر، مع شرط الأسهم الحرة اختيارياً).<br>
     <b>الدولة:</b> دولة الشركة حسب TradingView (مثلاً شركات سنغافورية مدرجة في السوق الأمريكي).<br>
     <b>المراحل:</b> قاعدة (قرب قاع السنة ≤30%) · انكماش · دورة قريبة (1–8 أيام) · اختراق بحجم · تأكيد (فوق EMA20 و MACD إيجابي).<br>
     <b>🎯 قبل الانطلاق:</b> دورة الأسهم ضمن النطاق المختار (افتراضياً 3–6 أيام)، والسهم لم ينطلق بعد (التغير أقل من 10% والحجم أقل من ضعف متوسطه)، وهدف السيولة ↑ أبعد من 8% فوق السعر. في تبويب أقل من 5$ يُشترط أيضاً أسهم حرة أقل من 20 مليون. مرتبة من الأقرب دورةً.<br>
@@ -200,6 +204,7 @@ function card(r){
     </div>
     <div class="score">${dots}<b>${r.score}/6</b></div>
     <div class="chips">${chips}</div>
+    ${r.confK != null ? `<div class="chips"><span class="chip on">⏱ توافق قاع ${r.confK === 0 ? "اليوم" : r.confK === 1 ? "أمس" : r.confK === 2 ? "منذ يومين" : "منذ " + r.confK + " أيام"} · عند ${fmt(r.confPx)}${r.confK ? ` · ${r.price >= r.confPx ? "+" : ""}${fmt((r.price / r.confPx - 1) * 100, 1)}% منذ الإشارة` : ""}${r.confNm ? " · " + r.confNm : ""}</span></div>` : r.ready ? `<div class="chips"><span class="chip soon">⏳ زمن + سعر · ينتظر الحجم</span></div>` : ""}
     ${r.stages ? `<div class="stg">${r.stages.map((ok,i) => `<span class="${ok?"ok":""}">${ok?"✔":"○"} ${STG[i]}</span>`).join("")}</div>
     <div style="font-size:12px;color:var(--muted);margin:4px 0">${r.miss && r.miss.length ? "الناقص الآن: " + r.miss.join("، ") : "✔ اكتملت المراحل"}</div>` : ""}
     <dl>
@@ -227,7 +232,7 @@ async function render(){
   try { data = await load(market); }
   catch(e){ $("#meta").textContent = "لا توجد نتائج بعد لهذا السوق. شغّل الماسح من GitHub Actions."; grid.innerHTML = ""; return; }
   let allRows = data.rows;
-  if ($("#view").value === "preburst") {  // قبل الانفجار: يجمع القائمتين
+  if (["preburst", "conf", "ready"].includes($("#view").value)) {  // يجمع القائمتين
     const parts = await Promise.all([load(market, true).catch(() => null), load(market + "_low", true).catch(() => null)]);
     const seen = new Set(); allRows = [];
     parts.forEach(p => p && p.rows.forEach(r => { if (!seen.has(r.t)) { seen.add(r.t); allRows.push(r); } }));
@@ -254,9 +259,11 @@ async function render(){
   if (view === "soon") rows = rows.filter(r => r.soon);
   if (view === "trig") rows = rows.filter(r => r.trig);
   if (view === "watch") rows = data.rows.filter(r => r.watch);
+  if (view === "conf") rows = allRows.filter(r => r.confK != null).sort((a,b) => a.confK - b.confK || b.score - a.score);
+  if (view === "ready") rows = allRows.filter(r => r.ready && r.confK == null).sort((a,b) => b.score - a.score);
   if (view === "rhythm") rows = rows.filter(r => r.rhN >= 5 && r.rhHit*100/r.rhN >= r.rhChance*1.5);
   if (cSel.value) rows = rows.filter(r => r.country === cSel.value);
-  if (q) rows = (view === "preburst" ? allRows : data.rows).filter(r => r.t.toUpperCase().includes(q) || (r.name || "").includes($("#q").value.trim()));
+  if (q) rows = (["preburst", "conf", "ready"].includes(view) ? allRows : data.rows).filter(r => r.t.toUpperCase().includes(q) || (r.name || "").includes($("#q").value.trim()));
   const sk = $("#sort").value, big = 1e9;
   const sorters = {
     priceA: (a,b) => a.price - b.price, priceD: (a,b) => b.price - a.price,
