@@ -146,10 +146,11 @@ def get_float(t):
 
 def tv_floats(market):
     """الأسهم الحرة ودولة الشركة من TradingView نفسه (نفس رقم المؤشر على الشارت) بطلب واحد لكل السوق.
-    يرجع (الأسهم الحرة, الدولة)."""
+    يرجع (الأسهم الحرة, الدولة, بيانات إضافية لكل سهم: الأسهم القائمة ونوع السهم)."""
     url = "https://scanner.tradingview.com/" + ("ksa" if market == "sa" else "america") + "/scan"
     ex = ["TADAWUL"] if market == "sa" else ["NASDAQ", "NYSE", "AMEX"]
-    body = {"columns": ["name", "float_shares_outstanding", "country"], "range": [0, 20000],
+    body = {"columns": ["name", "float_shares_outstanding", "country", "total_shares_outstanding", "type", "subtype"],
+            "range": [0, 20000],
             "filter": [{"left": "exchange", "operation": "in_range", "right": ex}]}
     for attempt in range(3):
         try:
@@ -157,20 +158,55 @@ def tv_floats(market):
                                          headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=60) as r:
                 data = json.loads(r.read().decode())["data"]
-            out, ctry = {}, {}
+            out, ctry, meta = {}, {}, {}
             for row in data:
-                name, fl = row["d"][0], row["d"][1]
+                dd = list(row["d"]) + [None] * 6
+                name, fl = dd[0], dd[1]
                 key = f"{name}.SR" if market == "sa" else name.replace(".", "-")
                 if fl:
                     out[key] = float(fl)
-                if len(row["d"]) > 2 and row["d"][2]:
-                    ctry[key] = row["d"][2]
+                if dd[2]:
+                    ctry[key] = dd[2]
+                meta[key] = {"out": float(dd[3]) if dd[3] else None, "type": dd[4], "sub": dd[5]}
             print("الأسهم الحرة من TradingView:", len(out), "· الدول:", len(ctry))
-            return out, ctry
+            return out, ctry, meta
         except Exception as e:  # noqa
             print("تعذر جلب الأسهم الحرة من TradingView:", e)
             time.sleep(5 * (attempt + 1))
-    return {}, {}
+    return {}, {}, {}
+
+
+def read_rules(path):
+    """قواعد قوائم المراقبة التلقائية: كل سطر دولة، واختيارياً float<N (بالمليون)."""
+    rules = []
+    if not path.exists():
+        return rules
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = re.search(r"float\s*<\s*([\d.]+)", line, re.I)
+        country = re.sub(r"float\s*<\s*[\d.]+", "", line, flags=re.I).strip()
+        rules.append((country, float(m.group(1)) * 1e6 if m else None, line))
+    return rules
+
+
+def rule_matches(rules, tvf, tvc, tvm):
+    """رموز الأسهم العادية (و ADR) التي تطابق القواعد: الدولة + الأسهم الحرة (أو القائمة إن لم تتوفر)."""
+    hits = {}
+    for key, c in tvc.items():
+        mt = tvm.get(key, {})
+        if not ((mt.get("type") == "stock" and mt.get("sub") == "common") or mt.get("type") == "dr"):
+            continue
+        for country, fmax, label in rules:
+            if c.lower() != country.lower():
+                continue
+            fl = tvf.get(key) or mt.get("out")   # الحرة ≤ القائمة دائماً، فالقائمة تحت الحد تضمن الحرة
+            if fmax is not None and (fl is None or fl >= fmax):
+                continue
+            hits[key] = label
+            break
+    return hits
 
 
 def drop_partial(frames, market):
@@ -282,6 +318,45 @@ def liquidity_targets(h, l, c, v):
         if cand:
             dn, dnw = mid(max(cand, key=lambda k: vols[k])), True
     return up, dn, upw, dnw, nodes
+
+
+def tpv_at(o, h, l, c, v):
+    """شروط «توافق قاع» على آخر شمعة من البيانات المعطاة (نفس منطق المؤشر BH12):
+    الزمن (نافذة إيقاع أو فيبو زمني بعد موجة صاعدة) + السعر (عند دعم) + الحجم (≥1.5x بشمعة خضراء)."""
+    n = len(c)
+    if n < 60:
+        return False, False, False, None
+    cur = n - 1
+    lo_i, hi_i = pivots(l, True), pivots(h, False)
+    m_lo, _ = gap_stats(lo_i)
+    last_lo = lo_i[-1] if lo_i else None
+    last_hi = hi_i[-1] if hi_i else None
+    c_lo, tol_lo = next_window(last_lo, m_lo, cur)
+    t_low = c_lo is not None and abs(cur - c_lo) <= tol_lo
+    up_leg = last_lo is not None and last_hi is not None and last_hi > last_lo
+    if up_leg and not t_low:
+        T = last_hi - last_lo
+        if T >= MIN_LEG:
+            tf = max(MIN_TOL, round(T * 0.1))
+            t_low = any(abs(cur - (last_hi + r * T)) <= tf for r in (0.618, 1.0, 1.618))
+    _, _, _, _, nodes = liquidity_targets(h, l, c, v)
+    levels = []
+    if up_leg:
+        H, L = h[last_hi], l[last_lo]
+        levels += [(H - (H - L) * r, f"فيبو {r}") for r in (0.382, 0.5, 0.618, 0.786)]
+    cs = pd.Series(c)
+    levels.append((cs.ewm(span=200, adjust=False).mean().values[-1], "EMA200") if n >= 200
+                  else (cs.ewm(span=50, adjust=False).mean().values[-1], "EMA50"))
+    levels += [(l[j], "قاع سابق") for j in lo_i[-3:]]
+    levels += [(p_, "سيولة") for p_ in nodes]
+    sup, sup_nm = None, None
+    for L_, nm in levels:
+        if L_ and L_ <= c[-1] * (1 + PR_TOL) and l[-1] <= L_ * (1 + PR_TOL) and c[-1] >= L_ * (1 - PR_TOL):
+            if sup is None or abs(c[-1] - L_) < abs(c[-1] - sup):
+                sup, sup_nm = L_, nm
+    va = v[-21:-1].mean() if n > 21 else v[:-1].mean()
+    trig = bool(va > 0 and v[-1] / va >= VOL_MULT and c[-1] > o[-1] and c[-1] > c[-2])
+    return bool(t_low), sup is not None, trig, sup_nm
 
 
 def analyze(t, d, bench, float_shares=None, float_src=None):
@@ -463,6 +538,22 @@ def analyze(t, d, bench, float_shares=None, float_src=None):
     stages[1] = ("انكماش", bool(tight is not None and tight <= TIGHT_PCT))
 
     score = int(near_low) + int(in_lo) + int(in_fib) + int(in_ft) + int(at_sup) + int(trig)
+
+    # ⏱ توافق قاع اليوم أو آخر 3 أيام (كل يوم بالبيانات المتاحة وقتها فقط) · ⏳ زمن + سعر ينتظر الحجم
+    conf_k = conf_px = conf_nm = None
+    ready = False
+    for k in range(0, 4):
+        m_ = n - k
+        tl_, sp_, tg_, nm_ = tpv_at(o[:m_], h[:m_], l[:m_], c[:m_], v[:m_])
+        if k == 0:
+            ready = bool(tl_ and sp_ and not tg_)
+        if tl_ and sp_ and tg_:
+            conf_k, conf_px, conf_nm = k, float(c[m_ - 1]), nm_
+            break
+    res["confK"] = conf_k
+    res["confPx"] = None if conf_px is None else round(conf_px, 4 if conf_px < 1 else 2)
+    res["confNm"] = conf_nm
+    res["ready"] = ready
     dt = d.index[-1]
     def date_at(bars):  # بعد N يوم تداول، مع تخطي عطلة نهاية الأسبوع
         d0 = np.datetime64(dt.date(), "D")
@@ -515,6 +606,14 @@ def run(market):
         tickers = us_universe()
         bench_sym = "QQQ"
     watch = [w for w in read_list(ROOT / "watchlist.txt") if (w.endswith(".SR") == (market == "sa"))]
+    tvf, tvc, tvm = tv_floats(market)
+    rule_hits = rule_matches(read_rules(ROOT / "watch_rules.txt"), tvf, tvc, tvm) if market == "us" else {}
+    if rule_hits:
+        cnt = {}
+        for lb in rule_hits.values():
+            cnt[lb] = cnt.get(lb, 0) + 1
+        print("قوائم المراقبة التلقائية:", cnt)
+    watch = sorted(set(watch) | set(rule_hits))
     tickers = sorted(set(tickers) | set(watch))
     print(f"عدد الرموز: {len(tickers)}")
 
@@ -542,10 +641,11 @@ def run(market):
 
     # الأسهم الحرة: من TradingView لكل الأسهم (مطابقة للمؤشر)، وياهو احتياطاً فقط إذا تعذر TradingView
     rows.sort(key=lambda x: (x[2]["score"], x[2]["soon"]), reverse=True)
-    tvf, tvc = tv_floats(market)
     for i, (t, d, r) in enumerate(rows):
         if tvf:
             fs, src = tvf.get(t), "tv"
+            if not fs and tvm.get(t, {}).get("out"):
+                fs, src = tvm[t]["out"], "out"   # الأسهم الحرة غير متوفرة: الأسهم القائمة (تقريبي)
         elif i < FLOAT_TOP or t in watch or r["atStart"]:
             fs, src = get_float(t)
             time.sleep(0.4)
@@ -559,6 +659,8 @@ def run(market):
     results = [r for _, _, r in rows]
     for r in results:
         r["watch"] = r["t"] in watch
+        if r["t"] in rule_hits:
+            r["watchRule"] = rule_hits[r["t"]]
         r["country"] = tvc.get(r["t"]) or ("Saudi Arabia" if market == "sa" else None)
         if names.get(r["t"]):
             r["name"] = names[r["t"]]
@@ -577,9 +679,11 @@ def run(market):
     # ===== تبويب "أقل من 5$" =====
     low = []
     for t, d in low_items:
-        fs = tvf.get(t) if tvf else None
+        fs, src = (tvf.get(t), "tv") if tvf else (None, None)
+        if not fs and tvm.get(t, {}).get("out"):
+            fs, src = tvm[t]["out"], "out"
         try:
-            r = analyze(t, d, bench, fs, "tv" if fs else None)
+            r = analyze(t, d, bench, fs, src if fs else None)
         except Exception:
             continue
         if names.get(t):
